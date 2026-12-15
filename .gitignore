@@ -10,3 +10,6 @@
 .cxx
 local.properties
 .kotlin
+
+# Firebase config: у каждого свой проект Firebase, файл не публикуем (см. README)
+google-services.json

@@ -47,4 +47,10 @@ interface CapsuleRepository {
     suspend fun deletePermanently(id: Long)
 
     suspend fun emptyTrash(): Int
+
+    // Сколько капсул изменено на телефоне и ещё не отправлено в облако.
+    val unsyncedCount: Flow<Int>
+
+    // Удаляет все капсулы с этого телефона (при выходе из аккаунта: они остаются в облаке).
+    suspend fun clearLocalData()
 }

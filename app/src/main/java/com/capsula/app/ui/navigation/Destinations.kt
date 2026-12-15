@@ -3,6 +3,7 @@ package com.capsula.app.ui.navigation
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.ui.graphics.vector.ImageVector
 
@@ -14,6 +15,14 @@ sealed class Destination(val route: String) {
     // Цитаты из REST API (часть 4).
     data object Inspire : Destination("inspire")
     data object Trash : Destination("trash")
+
+    // Профиль: для гостя — вход и регистрация, для пользователя — данные аккаунта.
+    data object Profile : Destination("profile")
+
+    // Форма входа/регистрации. Необязательный аргумент signUp открывает сразу регистрацию.
+    data object Auth : Destination("auth?signUp={signUp}") {
+        fun createRoute(signUp: Boolean): String = "auth?signUp=$signUp"
+    }
 
     // Форма нового письма.
     data object Create : Destination("create")
@@ -33,9 +42,10 @@ sealed class Destination(val route: String) {
     }
 }
 
-// Определяет верхнеуровневые пункты назначения в приложении Capsula (Vault, Insights, Inspire) с их маршрутами, метками и значками.
+// Определяет верхнеуровневые пункты назначения в приложении Capsula (Vault, Insights, Inspire, Profile) с их маршрутами, метками и значками.
 enum class TopLevelDestination(val route: String, val label: String, val icon: ImageVector) {
     VAULT(Destination.Vault.route, "Vault", Icons.Filled.Lock),
     INSIGHTS(Destination.Insights.route, "Insights", Icons.Filled.Star),
     INSPIRE(Destination.Inspire.route, "Inspire", Icons.Filled.Favorite),
+    PROFILE(Destination.Profile.route, "Profile", Icons.Filled.Person),
 }

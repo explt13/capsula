@@ -6,6 +6,12 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+// Firebase: плагин читает app/google-services.json (его нет в репозитории, см. README).
+// Если файла нет, проект всё равно собирается, а приложение работает только в режиме гостя.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+}
+
 android {
     namespace = "com.capsula.app"
     compileSdk = 35
@@ -14,8 +20,8 @@ android {
         applicationId = "com.capsula.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "3.0"
+        versionCode = 4
+        versionName = "4.0"
     }
 
     buildTypes {
@@ -62,6 +68,16 @@ dependencies {
     // Retrofit: запросы к REST API, Gson превращает JSON в data-классы.
     implementation(libs.retrofit)
     implementation(libs.retrofit.converter.gson)
+
+    // Firebase: вход по почте и паролю + облачная база Firestore. Версии задаёт BOM.
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
+    // await() для Task из Firebase внутри корутин.
+    implementation(libs.kotlinx.coroutines.play.services)
+
+    // WorkManager: фоновая синхронизация и напоминания.
+    implementation(libs.androidx.work.runtime.ktx)
 
     debugImplementation(libs.androidx.ui.tooling)
 

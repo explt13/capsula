@@ -22,6 +22,7 @@ enum class CapsuleEventType(val label: String, val emoji: String) {
     REPLY_EDITED("Reply edited", "🖊️"),
     TRASHED("Moved to trash", "🗑️"),
     RESTORED("Restored from trash", "♻️"),
+    DOWNLOADED("Restored from cloud backup", "☁️"),
 }
 
 // Событие вместе с названием капсулы: для ленты «Recent activity» на экране Insights.

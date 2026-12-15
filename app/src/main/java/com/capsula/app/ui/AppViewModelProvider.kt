@@ -6,10 +6,12 @@ import androidx.lifecycle.viewmodel.CreationExtras
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.capsula.app.CapsulaApplication
+import com.capsula.app.ui.auth.AuthViewModel
 import com.capsula.app.ui.create.CreateCapsuleViewModel
 import com.capsula.app.ui.detail.CapsuleDetailViewModel
 import com.capsula.app.ui.insights.InsightsViewModel
 import com.capsula.app.ui.inspire.InspireViewModel
+import com.capsula.app.ui.profile.ProfileViewModel
 import com.capsula.app.ui.trash.TrashViewModel
 import com.capsula.app.ui.vault.VaultViewModel
 
@@ -52,6 +54,19 @@ object AppViewModelProvider {
         }
         initializer {
             InspireViewModel(repository = capsulaApp().container.quoteRepository)
+        }
+        initializer {
+            ProfileViewModel(
+                accountRepository = capsulaApp().container.accountRepository,
+                capsuleRepository = capsulaApp().container.capsuleRepository,
+                workScheduler = capsulaApp().container.workScheduler,
+            )
+        }
+        initializer {
+            AuthViewModel(
+                savedStateHandle = createSavedStateHandle(),
+                accountRepository = capsulaApp().container.accountRepository,
+            )
         }
     }
 }
