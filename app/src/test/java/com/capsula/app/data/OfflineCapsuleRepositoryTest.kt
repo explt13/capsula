@@ -9,6 +9,8 @@ import com.capsula.app.domain.Durations
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,7 +19,8 @@ class OfflineCapsuleRepositoryTest {
 
     private var now = 1_000_000L
     private val dao = FakeCapsuleDao()
-    private val repository = OfflineCapsuleRepository(dao = dao, timeProvider = { now })
+    private val scheduler = FakeWorkScheduler()
+    private val repository = OfflineCapsuleRepository(dao = dao, timeProvider = { now }, workScheduler = scheduler)
 
     private val content = CapsuleContent(
         title = "  Hello  ",
@@ -91,5 +94,36 @@ class OfflineCapsuleRepositoryTest {
         assertEquals(1, repository.emptyTrash())
         assertNull(repository.getCapsule(id))
         assertTrue(historyOf(id).isEmpty())
+    }
+
+    @Test
+    fun `changes are marked unsynced and sealing schedules a reminder`() = runTest {
+        val id = repository.seal(null, content, unlockAt = now + Durations.HOUR)
+        assertEquals(now + Durations.HOUR, scheduler.reminders[id])
+        assertTrue(scheduler.syncRequests > 0)
+
+        val entity = dao.getById(id)!!
+        assertNotNull(entity.remoteId)
+        assertFalse(entity.isSynced)
+
+        // Будто синхронизация прошла, потом капсулу отложили: она снова ждёт отправки.
+        dao.markSynced(id, entity.updatedAt)
+        assertEquals(0, repository.unsyncedCount.first())
+        now += Durations.MINUTE
+        repository.postpone(id, now + Durations.DAY, "+1 day")
+        assertEquals(1, repository.unsyncedCount.first())
+        assertEquals(now + Durations.DAY, scheduler.reminders[id])
+    }
+
+    @Test
+    fun `deleting forever leaves a record for the cloud`() = runTest {
+        val id = repository.seal(null, content, unlockAt = now + Durations.HOUR)
+        val remoteId = dao.getById(id)!!.remoteId!!
+
+        repository.moveToTrash(id)
+        repository.deletePermanently(id)
+
+        assertNull(repository.getCapsule(id))
+        assertEquals(listOf(remoteId), dao.getDeleted().map { it.remoteId })
     }
 }
