@@ -4,6 +4,9 @@
     <!-- Нужно для загрузки цитат из интернета (экран Inspire). -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Уведомления «капсула готова к открытию» (на Android 13+ разрешение запрашивается у пользователя). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
     <application
         android:name=".CapsulaApplication"
         android:allowBackup="true"

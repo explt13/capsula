@@ -17,23 +17,26 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.tooling.preview.Preview
@@ -46,9 +49,11 @@ import com.capsula.app.domain.Durations
 import com.capsula.app.ui.AppViewModelProvider
 import com.capsula.app.ui.components.CapsulaBottomBar
 import com.capsula.app.ui.components.EmptyState
+import com.capsula.app.ui.components.NotificationPermissionCard
 import com.capsula.app.ui.components.TrashUndoEffect
-import com.capsula.app.ui.navigation.TrashedCapsule
+import com.capsula.app.ui.components.rememberNotificationPermissionState
 import com.capsula.app.ui.navigation.TopLevelDestination
+import com.capsula.app.ui.navigation.TrashedCapsule
 import com.capsula.app.ui.theme.CapsulaTheme
 
 // Экран Vault, отображающий список капсул, фильтры и состояние пустого экрана.
@@ -65,6 +70,9 @@ fun VaultScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val notificationPermission = rememberNotificationPermissionState()
+    // «Not now» скрывает карточку до следующего запуска приложения.
+    var notificationCardDismissed by rememberSaveable { mutableStateOf(false) }
 
     TrashUndoEffect(
         trashed = trashedCapsule,
@@ -81,6 +89,10 @@ fun VaultScreen(
         onCreateClick = onCreateClick,
         onTrashClick = onTrashClick,
         onNavigateToTab = onNavigateToTab,
+        showNotificationCard = !notificationPermission.canNotify && !notificationCardDismissed,
+        notificationsDenied = notificationPermission.wasDenied,
+        onAllowNotifications = notificationPermission.request,
+        onDismissNotificationCard = { notificationCardDismissed = true },
     )
 }
 
@@ -96,6 +108,10 @@ fun VaultContent(
     onTrashClick: () -> Unit,
     onNavigateToTab: (TopLevelDestination) -> Unit,
     modifier: Modifier = Modifier,
+    showNotificationCard: Boolean = false,
+    notificationsDenied: Boolean = false,
+    onAllowNotifications: () -> Unit = {},
+    onDismissNotificationCard: () -> Unit = {},
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
 
@@ -146,6 +162,16 @@ fun VaultContent(
                     style = MaterialTheme.typography.bodyLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            }
+            if (showNotificationCard) {
+                item(key = "notifications") {
+                    NotificationPermissionCard(
+                        wasDenied = notificationsDenied,
+                        onAllow = onAllowNotifications,
+                        onDismiss = onDismissNotificationCard,
+                        modifier = Modifier.animateItem(),
+                    )
+                }
             }
             if (uiState.readyCount > 0 && uiState.selectedFilter != VaultFilter.READY) {
                 item(key = "readyBanner") {
