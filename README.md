@@ -11,13 +11,81 @@ intentions ("did you start running?"), makes progress visible ("I was anxious, n
 turns ordinary days into small events to look forward to.
 
 Built with **Kotlin, Jetpack Compose, Material 3, Navigation Compose, MVVM (ViewModel + StateFlow),
-Room, coroutines and Flow**.
+Room, Retrofit, Firebase Authentication, Cloud Firestore and WorkManager**.
 
-**Version 2** adds a Room database (everything survives restarting the app), drafts and editing,
-a capsule lifecycle with rules, a persistent history of every capsule, and a trash with restore.
+**Version history:** v1 — UI and navigation; v2 — Room, drafts, lifecycle, history, trash;
+v3 — REST API with Retrofit (Inspire tab); **v4 (End-term)** — accounts, user profile, cloud sync,
+offline cache, background work and notifications.
 
-**Version 3** connects the app to a REST API with Retrofit: the new **Inspire** tab loads quotes
-from the internet to help you start a letter (see [REST API](#rest-api-inspire-tab) below).
+## Guest vs signed-in user
+
+| | Guest (no account) | Signed-in user |
+|---|---|---|
+| Write, seal, open, reply, trash | ✅ stored only on this phone | ✅ stored on the phone **and** in the cloud |
+| Insights, Inspire quotes | ✅ | ✅ |
+| "Capsule is ready" notifications | ✅ | ✅ |
+| Cloud backup of capsules, restore on a new phone | — | ✅ |
+| Automatic background sync | — | ✅ |
+| Profile (name, email, member since, backup status) | sign-up / sign-in screen | ✅ loaded from Firestore |
+
+The app is fully usable without an account, so the guest role is real, not a locked screen. The cloud
+features are protected twice: in the app (`SyncRepository` and the profile do nothing without a signed-in
+user, the Sync worker is only scheduled for signed-in users) and on the server (Firestore rules in
+[`firestore.rules`](firestore.rules): a user can read and write only `users/{their uid}`).
+
+* **Sign up**: name, email, password, repeat password. **Sign in**: email, password. Input is validated
+  before any request (`AuthValidator`): empty fields, email format, password at least 6 characters,
+  passwords match, name length. Errors are shown under each field.
+* **Auth errors** from Firebase are turned into clear messages: wrong email or password, account already
+  exists, weak password, too many attempts, no internet.
+* **Session.** Firebase keeps the session on the device, so after restarting the app the user is still
+  signed in (`AuthDataSource.currentUser` is a `StateFlow` updated by an `AuthStateListener`).
+* **Sign in from guest mode.** Capsules written as a guest are uploaded to the new account.
+* **Log out** asks for confirmation (and warns if some changes are not uploaded yet), stops the background
+  sync, removes the account's capsules from the phone and returns to guest mode. Signing in again restores them.
+
+## Offline mode, network and synchronization
+
+**Room is the single source of truth.** Every screen reads Room through `Flow`, so the app works the same
+with and without internet. The network only updates Room.
+
+* **Quotes (Retrofit).** `OfflineFirstQuoteRepository` saves every page in the `quotes` table. When the
+  Inspire screen is opened, the cache is refreshed if it is older than 30 minutes; the refresh button
+  always loads a new page. Network errors are retried 3 times (1 s, then 2 s pause). Without internet
+  the screen keeps showing the saved quotes with a banner "No internet connection… Showing quotes saved on …"
+  and a **Retry** button. With an empty cache it shows a full-screen loading, error (with Retry) or empty state.
+* **Capsules (Firestore).** Every change marks the capsule as not synced (`is_synced = 0`) and asks
+  WorkManager to sync. `SyncRepository.sync()`:
+  1. capsules deleted forever on the phone are deleted in the cloud (their ids are kept in `deleted_capsules`);
+  2. capsules from the cloud are compared with local ones by `remote_id` (a UUID): new ones are added
+     (with a "Restored from cloud backup" history event), newer versions replace older ones
+     (conflicts: **the last change wins**, by `updated_at`), and capsules deleted on another phone are removed;
+  3. local changes are uploaded and marked as synced;
+  4. the time of the sync and the number of capsules are saved in the user's profile.
+* The profile shows how many changes are **waiting to upload**, the last sync time and the sync status
+  (waiting for internet / syncing / failed / everything backed up), with a **Sync now** button.
+* Firestore calls have a 15 s timeout and errors are mapped to clear messages (`CloudException`).
+
+## Background work and notifications
+
+| Work (WorkManager) | When | Constraints | On failure |
+|---|---|---|---|
+| `CapsuleSyncWorker` (one-time, unique `capsule-sync`, `REPLACE`) | after every change, after sign-in, **Sync now** | network connected | retry with exponential backoff (30 s, 60 s…), up to 3 attempts, then `failure` |
+| `CapsuleSyncWorker` (periodic, `capsule-sync-periodic`, `KEEP`) | every 6 hours while signed in | network connected, battery not low | same |
+| `UnlockReminderWorker` (one-time, unique `unlock-{id}`, `REPLACE`) | delayed until the capsule's opening time; replaced when it is postponed | — | retry, then `failure` |
+
+The reminder worker reads the capsule from Room again before notifying, so a capsule that was opened,
+postponed, trashed or deleted in the meantime does not produce a notification.
+
+**Notifications** (`CapsulaNotifications`) come only from real events:
+* "A capsule is ready to open" — channel **Capsule reminders** (high importance). Tapping it opens that capsule.
+* "N capsules were restored from your account" — channel **Cloud backup** (low importance), after a sync
+  downloads capsules (for example, signing in on a new phone).
+
+On Android 13+ the app needs `POST_NOTIFICATIONS`. The Vault shows a card explaining why; **Allow** opens
+the system dialog. If the user refused, the card offers **Open settings** instead (the system dialog
+won't appear again). The permission is checked again every time the user returns to the app, and every
+notification is skipped safely if it is not granted.
 
 ## Additional feature: the capsule lifecycle with history
 
@@ -50,7 +118,17 @@ times capsules were postponed.
 
 ## Screenshots
 
-### Additional feature
+### End-term: accounts, profile, offline, notifications
+
+| Profile (guest) | Sign up with validation | Profile (signed in) |
+|---|---|---|
+| ![Guest](screenshots/11_profile_guest.png) | ![Sign up](screenshots/12_sign_up.png) | ![Profile](screenshots/13_profile.png) |
+
+| Inspire offline (cached quotes) | Notification permission card | "Capsule is ready" notification |
+|---|---|---|
+| ![Offline](screenshots/14_inspire_offline.png) | ![Permission](screenshots/15_notification_card.png) | ![Notification](screenshots/16_notification.png) |
+
+### Lifecycle
 
 | Draft, edited and sealed later | Postponing the opening | History timeline | Trash with restore |
 |---|---|---|---|
@@ -87,101 +165,59 @@ times capsules were postponed.
 7. **Insights.** Counts of drafts / sealed / ready / opened capsules and postponements, the next capsule
    to open with its countdown, a chart of moods at sealing time, how often you felt better, the same or
    worse when opening, the average and longest wait, and recent activity across all capsules.
-8. **Inspire (REST API).** A third tab with quotes loaded from the internet, shown in a `LazyColumn`.
-   Refresh loads another page, **Write a letter** opens the form.
-9. **Feedback and empty states.** Every action confirms itself with a snackbar ("Reply saved",
+8. **Inspire (REST API + offline cache).** A tab with quotes loaded from the internet and saved in Room.
+   They are still shown without internet; refresh loads another page, **Write a letter** opens the form.
+9. **Accounts and cloud backup.** Sign up, sign in and log out (Firebase Authentication). Signed-in users
+   get a cloud copy of every capsule (Cloud Firestore) and a profile screen.
+10. **Notifications.** "A capsule is ready to open" at the exact moment the countdown ends, even if the
+   app is closed (WorkManager). Tapping the notification opens that capsule.
+11. **Feedback and empty states.** Every action confirms itself with a snackbar ("Reply saved",
    "Now opens on …", "… moved to trash · Undo"); every list has an empty state that says what to do next.
 
-On the very first launch the database is filled with demo capsules once, so every stage can be shown
-right away: a draft, a capsule that is ready, one that opens about 3 minutes after installation, one
-that was postponed, opened and answered, and one sealed for a year. They are ordinary records: edit or
-delete them and they won't come back. To try the full flow quickly, seal a capsule with the **1 minute** preset.
+The app starts empty: there is no demo data. To try the full flow quickly, seal a capsule with the
+**1 minute** preset and wait for the notification.
 
-## REST API: Inspire tab
-
-The Inspire tab gets quotes from the free [DummyJSON quotes API](https://dummyjson.com/docs/quotes)
-(no API key needed): `GET https://dummyjson.com/quotes?limit=20&skip=N`, where `skip` is random so
-every refresh shows other quotes.
+## Architecture (MVVM + Repository)
 
 ```
-InspireScreen ---> InspireViewModel ---> QuoteRepository ---> NetworkQuoteRepository ---> QuotesApiService (Retrofit)
- (Compose)          StateFlow<InspireUiState>   (interface)                                    GET /quotes
+UI (Compose)          ViewModel (StateFlow)       Repository                     Local (Room)             Remote
+-------------         ---------------------       ----------------------         --------------------     ---------------------------
+Vault, Create,   ---> Vault/Create/Detail/   ---> CapsuleRepository         ---> CapsuleDao               
+Detail, Trash,        Trash/InsightsViewModel      └ OfflineCapsuleRepository     capsules
+Insights                                                                          capsule_events
+                                                  SyncRepository ------------->   deleted_capsules   <--> CloudDataSource
+                                                   (called by CapsuleSyncWorker)                            └ FirestoreDataSource
+Inspire          ---> InspireViewModel       ---> QuoteRepository           ---> QuoteDao (quotes)   <--  QuotesApiService (Retrofit)
+                                                   └ OfflineFirstQuoteRepository
+Profile, Auth    ---> ProfileViewModel,      ---> AccountRepository         ------------------------->   AuthDataSource
+                      AuthViewModel                                                                        └ FirebaseAuthDataSource
+                                                  WorkScheduler (interface) ---> WorkManager: CapsuleSyncWorker, UnlockReminderWorker
 ```
 
-* **Data classes.** `QuotesResponse` and `QuoteDto` match the JSON, Gson (`GsonConverterFactory`)
-  parses it. The repository maps `QuoteDto` to the app's own `Quote` model, so the UI does not depend
-  on the server format.
-* **Coroutines.** `QuotesApiService.getQuotes` is a `suspend` function. The ViewModel calls it inside
-  `viewModelScope.launch`, so the request does not block the main thread and is cancelled when the
-  screen is closed. A new refresh cancels the previous request.
-* **Loading, success and error.** `InspireUiState` is `Loading | Success(quotes) | Error(message)`.
-  The screen shows a progress indicator, the list, or an error message with a **Retry** button
-  (no internet → `IOException`, server error → `HttpException`).
-* **Layers.** Retrofit is created once in `AppContainer`. The UI only talks to `InspireViewModel`,
-  the ViewModel only to `QuoteRepository`; nobody calls Retrofit directly from the UI.
-* The app needs the `INTERNET` permission (added to `AndroidManifest.xml`).
-* Unit tests: `NetworkQuoteRepositoryTest` (fake API) and `InspireViewModelTest` (loading → success,
-  error → retry).
-
-## Architecture (MVVM)
-
-```
-UI (Compose)                ViewModel (StateFlow)          Domain (pure Kotlin)        Data
---------------------        -----------------------        ---------------------       ------------------------------------
-VaultScreen          --->   VaultViewModel          --->   CapsuleRules                CapsuleRepository (interface)
-CreateCapsuleScreen  --->   CreateCapsuleViewModel  --->   CapsuleValidator              └ OfflineCapsuleRepository
-CapsuleDetailScreen  --->   CapsuleDetailViewModel  --->   InsightsCalculator                └ CapsuleDao (Room)
-InsightsScreen       --->   InsightsViewModel              TimeFormatter, SealCipher             └ CapsulaDatabase
-TrashScreen          --->   TrashViewModel                 UnlockTime, tickerFlow                    ├ capsules
-                                                                                                     └ capsule_events
-InspireScreen        --->   InspireViewModel        ----------------------------------->   QuoteRepository (interface)
-                                                                                             └ NetworkQuoteRepository
-                                                                                                 └ QuotesApiService (Retrofit)
-```
-
-* **Room.** Two entities: `CapsuleEntity` (table `capsules`) and `CapsuleEventEntity` (table
-  `capsule_events`, one-to-many with a foreign key and `ON DELETE CASCADE`). One `CapsuleDao` with
-  `Flow` queries for reading (including a `JOIN` for the activity feed) and `suspend` methods for writing.
-  Methods marked `@Transaction` change a capsule and add a history event atomically. `TypeConverters`
-  store enums as text.
-* **Room Flow → UI.** The DAO returns `Flow`, the repository maps rows to domain models, ViewModels
-  `combine` them with the ticker and expose `StateFlow<UiState>`, and screens collect it with
-  `collectAsStateWithLifecycle()`. A change made on one screen (sealing, postponing, restoring from the
-  trash) appears on every other screen without any refresh.
-* **Repository.** `CapsuleRepository` is the only way ViewModels reach data. In version 1 it was backed
-  by an in-memory list; in version 2 only one line in `AppContainer` changed to `OfflineCapsuleRepository`.
-* **Domain rules.** `CapsuleRules` decides what is allowed at each stage; ViewModels check it before
-  calling the repository, using fresh data from the database.
-* **Unidirectional data flow and state hoisting.** Screens send events up (`onSaveDraftClick`,
-  `postpone`, `restore`) and receive one immutable `UiState` down. Each screen is split into a stateful
-  `XxxScreen` and a stateless `XxxContent`, which is also what the `@Preview`s render. Reusable components:
-  `MoodSelector`, `CapsuleTimeline`, `WaxSealButton`, `CountdownRing`, `DecodingText`, `LetterCard`…
-* **Sealed UI states.** The detail screen state is `Loading | NotFound | Draft | Sealed | Ready | Opened`,
-  so the UI can't show a sealed letter's text or a postpone button on an opened capsule.
-* **One-time events** (navigate after saving, close after trashing, snackbar messages) go through a
-  `Channel` and are collected with `repeatOnLifecycle(STARTED)`.
-* **Manual DI.** `AppContainer` (created in `CapsulaApplication`) owns the database, repository, clock
-  and ticker. `AppViewModelProvider.Factory` builds every ViewModel with a `SavedStateHandle`.
+* **Three kinds of models.** DTOs for the network (`QuoteDto`, `CapsuleDto`, `UserDto`), Room entities
+  (`CapsuleEntity`, `CapsuleEventEntity`, `QuoteEntity`, `DeletedCapsuleEntity`) and domain models for the
+  UI (`Capsule`, `CapsuleEvent`, `Quote`, `UserProfile`, `AuthUser`), with mapper functions between them.
+* **Interfaces for data sources** (`AuthDataSource`, `CloudDataSource`, `WorkScheduler`, `QuoteRepository`):
+  repositories don't depend on Firebase or WorkManager directly, and unit tests use fakes.
+* **Room.** Version 2 of the database. `capsules` 1 — N `capsule_events` (foreign key, `ON DELETE CASCADE`,
+  `JOIN` for the activity feed). Full CRUD with `Flow` for reading and `suspend` for writing; `@Transaction`
+  methods change a capsule and add a history event atomically.
+* **Migration 1 → 2** (`Migrations.kt`, no destructive fallback): adds `remote_id` (a random id is
+  generated for every existing capsule) and `is_synced` to `capsules`, a unique index on `remote_id`,
+  and the new tables `deleted_capsules` and `quotes`. Capsules from version 1 keep working and are
+  uploaded on the first sign-in.
+* **UI state.** `StateFlow` + `collectAsStateWithLifecycle()`. Sealed states where only one state is
+  possible (`ProfileUiState = Loading | Guest | SignedIn`, `ProfileLoad = Loading | Success | Error`,
+  capsule detail states), a data class where data and an error can be shown together (`InspireUiState`:
+  cached quotes **and** "no internet"). One-time events (snackbars, closing the sign-in screen) go through a `Channel`.
+* **Manual DI.** `AppContainer` (created in `CapsulaApplication`) owns the database, data sources,
+  repositories and `WorkScheduler`. `AppViewModelProvider.Factory` builds every ViewModel.
 
 ### Navigation
 
-`NavHost` with seven destinations: `vault`, `insights` and `inspire` (bottom navigation, tab state saved and
-restored), `trash`, `create`, `edit/{capsuleId}` (the same form, filled from the database) and
-`capsule/{capsuleId}`. Route arguments are read by ViewModels from their `SavedStateHandle`.
-After saving a new capsule the form is removed from the back stack (`popUpTo(create) { inclusive = true }`).
-When a capsule is moved to the trash, the detail screen passes the result back through the previous
-back-stack entry's `SavedStateHandle`, and the Vault (or Insights) shows the **Undo** snackbar.
-
-### State, persistence and configuration changes
-
-| What | Where it lives | Survives rotation | Survives restarting the app |
-|---|---|---|---|
-| Capsules, replies, history, trash | Room database (`capsula.db`) | yes | yes |
-| Screen state | ViewModel `StateFlow`, derived from Room | yes | rebuilt from Room |
-| Vault filter | `SavedStateHandle` | yes | while the app is in recents |
-| Form input (new letter or draft being edited) | ViewModel + `SavedStateHandle` | yes | while the app is in recents |
-| Open dialogs, reply being typed, decode progress | `rememberSaveable` | yes | while the app is in recents |
-| Animation objects, coroutine scopes | `remember` | n/a | n/a |
+`NavHost` with nine destinations: `vault`, `insights`, `inspire`, `profile` (bottom navigation, tab state
+saved and restored), `auth?signUp={signUp}` (one screen for sign in and sign up), `trash`, `create`,
+`edit/{capsuleId}` and `capsule/{capsuleId}`. Route arguments are read by ViewModels from `SavedStateHandle`.
 
 ### Project structure
 
@@ -189,38 +225,49 @@ back-stack entry's `SavedStateHandle`, and the Vault (or Insights) shows the **U
 app/src/main/java/com/capsula/app/
 ├── CapsulaApplication.kt, MainActivity.kt
 ├── di/AppContainer.kt
-├── data/model/            Capsule, CapsuleEvent, Mood, Quote (domain models)
-├── data/local/            CapsulaDatabase, CapsuleEntity, CapsuleEventEntity, CapsuleDao, Converters, Mappers, SampleCapsules
-├── data/remote/           QuotesApiService (Retrofit), QuotesResponse, QuoteDto
-├── data/repository/       CapsuleRepository, OfflineCapsuleRepository, QuoteRepository (+ NetworkQuoteRepository)
-├── domain/                CapsuleRules, CapsuleValidator, InsightsCalculator, TimeFormatter, SealCipher, UnlockTime, TimeProvider
-└── ui/
-    ├── CapsulaApp.kt      NavHost
-    ├── AppViewModelProvider.kt
-    ├── navigation/        routes, bottom-bar destinations, trash result passed back
-    ├── theme/             colors, typography, Material 3 theme
-    ├── components/        CapsuleTimeline, WaxSealButton, CountdownRing, DecodingText, MoodSelector, TrashUndoEffect…
-    ├── vault/  create/  detail/  insights/  trash/  inspire/   screen + ViewModel + UiState for each feature
-app/src/test/              unit tests: lifecycle rules, validation, statistics, the repository with a fake DAO, quotes API layer
+├── data/model/            Capsule, CapsuleEvent, Mood, Quote, User (domain models)
+├── data/local/            CapsulaDatabase, entities, CapsuleDao, QuoteDao, Migrations, Converters, Mappers
+├── data/remote/           Retrofit (QuotesApiService, QuoteDto), Firebase (FirebaseAuthDataSource, FirestoreDataSource), CapsuleDto
+├── data/repository/       CapsuleRepository, QuoteRepository, AccountRepository, SyncRepository
+├── domain/                CapsuleRules, CapsuleValidator, AuthValidator, InsightsCalculator, TimeFormatter…
+├── work/                  WorkScheduler, WorkManagerScheduler, CapsuleSyncWorker, UnlockReminderWorker
+├── notifications/         CapsulaNotifications (channels, permission check, notifications)
+└── ui/                    vault/ create/ detail/ insights/ trash/ inspire/ profile/ auth/ components/ navigation/ theme/
+app/src/test/              unit tests: rules, validation, statistics, repositories with fake DAO, sync, quote cache, ViewModel
+firestore.rules            Firestore security rules
 ```
 
-## Running the project
+## Installation and configuration
 
 Requirements: **Android Studio Ladybug (2024.2.1) or newer**, JDK 17 or 21 (bundled with Android Studio),
 Android SDK 35. Minimum supported Android version: 8.0 (API 26).
 
-1. Clone the repository: `git clone <repo-url>`
-2. Open the folder in Android Studio (**File → Open**) and wait for Gradle sync to finish.
-   If Android Studio asks to select a Gradle JDK, choose JDK 21 (the bundled JetBrains Runtime).
-3. Choose an emulator or a device and press **Run ▶**.
+1. Clone the repository and open it in Android Studio (**File → Open**).
+2. **Firebase** (needed only for accounts and cloud backup; without it the app runs in guest mode):
+   1. In the [Firebase console](https://console.firebase.google.com/) create a project and add an Android
+      app with the package name `com.capsula.app`.
+   2. Download `google-services.json` and put it into the `app/` folder.
+      The file is in `.gitignore` and is **not** committed; the Google services Gradle plugin is applied
+      only when the file exists.
+   3. **Authentication → Sign-in method:** enable **Email/Password**.
+   4. **Firestore Database:** create a database, then open **Rules**, paste the contents of
+      [`firestore.rules`](firestore.rules) and press **Publish**.
+3. Sync Gradle, choose an emulator or a device and press **Run ▶**.
 
-From the command line: `./gradlew installDebug` (device connected) or `./gradlew assembleDebug`
-(APK in `app/build/outputs/apk/debug/`). Unit tests: `./gradlew test`.
+From the command line: `./gradlew installDebug` or `./gradlew assembleDebug`. Unit tests: `./gradlew test`.
 
-To check persistence: create or change a capsule, swipe the app away from recents (or press
-**Stop** in Android Studio), and launch it again.
+There are no API keys or test accounts in the repository: create your own account in the app.
+
+**How to check the features:**
+* Offline: open Inspire once, turn on airplane mode, open it again — the saved quotes and the offline banner are shown.
+* Sync: sign up, create a capsule offline — the profile shows "Waiting to upload: 1"; turn the internet
+  back on and the counter goes to 0 (the capsule appears in Firestore under `users/{uid}/capsules`).
+* Restore: log out and sign in again — the capsules come back with a "Restored from cloud backup" notification.
+* Notifications: seal a capsule with the **1 minute** preset and close the app.
+* Session: sign in, swipe the app away from recents and launch it again — you are still signed in.
 
 ## Tech stack
 
 Kotlin 2.0 · Jetpack Compose (BOM 2024.12) · Material 3 · Navigation Compose 2.8 ·
-Lifecycle ViewModel / runtime-compose 2.8 · Room 2.6 (KSP) · Retrofit 2.11 + Gson · Kotlin coroutines and Flow · JUnit 4.
+Lifecycle ViewModel / runtime-compose 2.8 · Room 2.6 (KSP) · Retrofit 2.11 + Gson ·
+Firebase Authentication + Cloud Firestore (BoM 33.7) · WorkManager 2.10 · Kotlin coroutines and Flow · JUnit 4.
