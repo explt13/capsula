@@ -3,27 +3,12 @@ package com.capsula.app.data.local
 import com.capsula.app.data.model.ActivityItem
 import com.capsula.app.data.model.Capsule
 import com.capsula.app.data.model.CapsuleEvent
+import com.capsula.app.data.model.Quote
 
 // Перевод между таблицами Room и моделями, которые видит остальное приложение.
+// Перевод из сетевых DTO в таблицы лежит рядом с DTO (data/remote).
 
 fun CapsuleEntity.toDomain(): Capsule = Capsule(
-    id = id,
-    title = title,
-    message = message,
-    questionForFuture = questionForFuture,
-    moodAtSealing = moodAtSealing,
-    createdAt = createdAt,
-    updatedAt = updatedAt,
-    sealedAt = sealedAt,
-    unlockAt = unlockAt,
-    openedAt = openedAt,
-    moodAtOpening = moodAtOpening,
-    reflection = reflection,
-    postponeCount = postponeCount,
-    trashedAt = trashedAt,
-)
-
-fun Capsule.toEntity(): CapsuleEntity = CapsuleEntity(
     id = id,
     title = title,
     message = message,
@@ -52,4 +37,10 @@ fun ActivityRow.toDomain(): ActivityItem = ActivityItem(
     event = event.toDomain(),
     capsuleTitle = capsuleTitle,
     capsuleTrashed = capsuleTrashedAt != null,
+)
+
+fun QuoteEntity.toDomain(): Quote = Quote(
+    id = id,
+    text = text,
+    author = author,
 )

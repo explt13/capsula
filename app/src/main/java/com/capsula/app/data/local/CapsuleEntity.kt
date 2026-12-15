@@ -7,9 +7,13 @@ import androidx.room.PrimaryKey
 import com.capsula.app.data.model.Mood
 
 // Таблица capsules. Одна строка — одна капсула на любом этапе жизненного цикла (черновик, запечатана, вскрыта).
+// remote_id и is_synced добавлены в версии 2 базы (см. Migrations.kt) для синхронизации с облаком.
 @Entity(
     tableName = "capsules",
-    indices = [Index(value = ["trashed_at"])],
+    indices = [
+        Index(value = ["trashed_at"]),
+        Index(value = ["remote_id"], unique = true),
+    ],
 )
 data class CapsuleEntity(
     @PrimaryKey(autoGenerate = true)
@@ -37,4 +41,11 @@ data class CapsuleEntity(
     val postponeCount: Int,
     @ColumnInfo(name = "trashed_at")
     val trashedAt: Long?,
+    // Id документа в Firestore (users/{uid}/capsules/{remoteId}). Одинаковый на всех устройствах,
+    // в отличие от локального id, который у каждой базы свой.
+    @ColumnInfo(name = "remote_id")
+    val remoteId: String? = null,
+    // false — капсула изменилась после последней синхронизации и её нужно отправить в облако.
+    @ColumnInfo(name = "is_synced", defaultValue = "0")
+    val isSynced: Boolean = false,
 )

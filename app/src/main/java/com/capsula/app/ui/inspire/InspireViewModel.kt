@@ -5,53 +5,62 @@ import androidx.lifecycle.viewModelScope
 import com.capsula.app.data.repository.QuoteRepository
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import retrofit2.HttpException
 import java.io.IOException
-import kotlin.random.Random
 
-// ViewModel экрана Inspire. Загружает цитаты через репозиторий в корутине и хранит состояние в StateFlow.
-// Состояние переживает поворот экрана, поэтому запрос не повторяется при каждом повороте.
+// ViewModel экрана Inspire. Цитаты приходят из Room через Flow, а сеть только обновляет кэш.
 class InspireViewModel(
     private val repository: QuoteRepository,
-    private val random: Random = Random.Default,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow<InspireUiState>(InspireUiState.Loading)
-    val uiState: StateFlow<InspireUiState> = _uiState.asStateFlow()
+    private data class RefreshState(val isRefreshing: Boolean = false, val errorMessage: String? = null)
 
-    private var loadJob: Job? = null
+    private val refreshState = MutableStateFlow(RefreshState())
+    private var refreshJob: Job? = null
 
-    init {
-        loadQuotes()
-    }
+    val uiState: StateFlow<InspireUiState> = combine(
+        repository.quotes,
+        repository.lastUpdated,
+        refreshState,
+    ) { quotes, lastUpdated, refresh ->
+        InspireUiState(
+            quotes = quotes,
+            isLoading = false,
+            isRefreshing = refresh.isRefreshing,
+            errorMessage = refresh.errorMessage,
+            lastUpdated = lastUpdated,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = InspireUiState(),
+    )
 
-    // Загружает новую порцию цитат. Вызывается при старте, по кнопке обновления и по кнопке Retry.
-    fun loadQuotes() {
-        // Если предыдущий запрос ещё идёт, отменяем его, чтобы старый ответ не перезаписал новый.
-        loadJob?.cancel()
-        _uiState.value = InspireUiState.Loading
-        loadJob = viewModelScope.launch {
-            _uiState.value = try {
-                // Случайный skip: каждый раз другая страница из ~1450 цитат.
-                val quotes = repository.getQuotes(limit = PAGE_SIZE, skip = random.nextInt(MAX_SKIP + 1))
-                if (quotes.isEmpty()) {
-                    InspireUiState.Error("The server returned no quotes. Try again.")
-                } else {
-                    InspireUiState.Success(quotes)
-                }
+    // Вызывается каждый раз, когда пользователь открывает экран: обновляет кэш, только если он устарел.
+    fun onScreenVisible() = refresh(force = false)
+
+    // Кнопка обновления и Retry: всегда новый запрос.
+    fun onRefreshClick() = refresh(force = true)
+
+    private fun refresh(force: Boolean) {
+        // Если запрос уже идёт, второй не нужен.
+        if (refreshJob?.isActive == true) return
+        refreshJob = viewModelScope.launch {
+            refreshState.value = RefreshState(isRefreshing = true)
+            val error = try {
+                repository.refresh(force)
+                null
             } catch (e: IOException) {
-                InspireUiState.Error("No internet connection. Check your network and try again.")
+                "No internet connection. Check your network and try again."
             } catch (e: HttpException) {
-                InspireUiState.Error("Server error ${e.code()}. Please try again later.")
+                "Server error ${e.code()}. Please try again later."
             }
+            refreshState.value = RefreshState(isRefreshing = false, errorMessage = error)
         }
-    }
-
-    companion object {
-        const val PAGE_SIZE = 20
-        const val MAX_SKIP = 1400
     }
 }

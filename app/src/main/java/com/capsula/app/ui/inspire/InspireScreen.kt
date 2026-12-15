@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,11 +23,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.capsula.app.data.model.Quote
+import com.capsula.app.domain.TimeFormatter
 import com.capsula.app.ui.AppViewModelProvider
 import com.capsula.app.ui.components.CapsulaBottomBar
 import com.capsula.app.ui.components.EmptyState
@@ -43,7 +48,8 @@ import com.capsula.app.ui.navigation.TopLevelDestination
 import com.capsula.app.ui.theme.CapsulaTheme
 
 // Экран Inspire: цитаты из REST API, чтобы было с чего начать письмо себе в будущее.
-// UI ничего не знает про Retrofit: он только показывает состояние из InspireViewModel.
+// Цитаты хранятся в Room, поэтому без интернета экран показывает последнюю загруженную порцию.
+// UI ничего не знает про Retrofit и Room: он только показывает состояние из InspireViewModel.
 @Composable
 fun InspireScreen(
     onWriteLetter: () -> Unit,
@@ -51,9 +57,13 @@ fun InspireScreen(
     viewModel: InspireViewModel = viewModel(factory = AppViewModelProvider.Factory),
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    // Автоматическое обновление при каждом открытии экрана (если кэш старше 30 минут).
+    LaunchedEffect(Unit) { viewModel.onScreenVisible() }
+
     InspireContent(
         uiState = uiState,
-        onRefresh = viewModel::loadQuotes,
+        onRefresh = viewModel::onRefreshClick,
         onWriteLetter = onWriteLetter,
         onNavigateToTab = onNavigateToTab,
     )
@@ -72,7 +82,7 @@ fun InspireContent(
             TopAppBar(
                 title = { Text("Inspire") },
                 actions = {
-                    IconButton(onClick = onRefresh, enabled = uiState !is InspireUiState.Loading) {
+                    IconButton(onClick = onRefresh, enabled = !uiState.isRefreshing) {
                         Icon(Icons.Filled.Refresh, contentDescription = "Load other quotes")
                     }
                 },
@@ -85,18 +95,75 @@ fun InspireContent(
                 .fillMaxSize()
                 .padding(innerPadding),
         ) {
-            when (uiState) {
-                InspireUiState.Loading -> LoadingState(Modifier.align(Alignment.Center))
-                is InspireUiState.Error -> EmptyState(
+            when {
+                // Кэш пуст: показываем загрузку или ошибку на весь экран.
+                uiState.quotes.isEmpty() && (uiState.isLoading || uiState.isRefreshing) ->
+                    LoadingState(Modifier.align(Alignment.Center))
+
+                uiState.quotes.isEmpty() && uiState.errorMessage != null -> EmptyState(
                     emoji = "📡",
                     title = "Couldn't load quotes",
-                    body = uiState.message,
+                    body = uiState.errorMessage,
                     modifier = Modifier.align(Alignment.Center),
                     actionLabel = "Retry",
                     onAction = onRefresh,
                 )
-                is InspireUiState.Success -> QuoteList(quotes = uiState.quotes, onWriteLetter = onWriteLetter)
+
+                uiState.quotes.isEmpty() -> EmptyState(
+                    emoji = "💭",
+                    title = "No quotes yet",
+                    body = "Tap refresh to load some words to start your letter with.",
+                    modifier = Modifier.align(Alignment.Center),
+                    actionLabel = "Load quotes",
+                    onAction = onRefresh,
+                )
+
+                // Есть кэш: показываем его, а состояние обновления — сверху.
+                else -> Column(Modifier.fillMaxSize()) {
+                    if (uiState.isRefreshing) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                    }
+                    if (uiState.errorMessage != null) {
+                        OfflineBanner(
+                            message = uiState.errorMessage,
+                            lastUpdated = uiState.lastUpdated,
+                            onRetry = onRefresh,
+                        )
+                    }
+                    QuoteList(
+                        quotes = uiState.quotes,
+                        lastUpdated = uiState.lastUpdated,
+                        onWriteLetter = onWriteLetter,
+                    )
+                }
             }
+        }
+    }
+}
+
+// Сеть недоступна, но цитаты есть в кэше: говорим об этом и даём повторить.
+@Composable
+private fun OfflineBanner(message: String, lastUpdated: Long?, onRetry: () -> Unit) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+    ) {
+        Row(
+            modifier = Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(message, style = MaterialTheme.typography.bodyMedium)
+                if (lastUpdated != null) {
+                    Text(
+                        text = "Showing quotes saved on ${TimeFormatter.dateTime(lastUpdated)}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+            TextButton(onClick = onRetry) { Text("Retry") }
         }
     }
 }
@@ -119,7 +186,7 @@ private fun LoadingState(modifier: Modifier = Modifier) {
 
 // LazyColumn рисует только видимые карточки, поэтому список из сети не тормозит.
 @Composable
-private fun QuoteList(quotes: List<Quote>, onWriteLetter: () -> Unit) {
+private fun QuoteList(quotes: List<Quote>, lastUpdated: Long?, onWriteLetter: () -> Unit) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
@@ -131,6 +198,13 @@ private fun QuoteList(quotes: List<Quote>, onWriteLetter: () -> Unit) {
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (lastUpdated != null) {
+                Text(
+                    text = "Updated ${TimeFormatter.dateTime(lastUpdated)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         items(quotes, key = { it.id }) { quote ->
             QuoteCard(quote)
@@ -173,11 +247,14 @@ private fun QuoteCard(quote: Quote) {
 private fun InspirePreview() {
     CapsulaTheme {
         InspireContent(
-            uiState = InspireUiState.Success(
-                listOf(
+            uiState = InspireUiState(
+                quotes = listOf(
                     Quote(1, "The best way to predict the future is to create it.", "Peter Drucker"),
                     Quote(2, "Little by little, one travels far.", "J.R.R. Tolkien"),
                 ),
+                isLoading = false,
+                errorMessage = "No internet connection. Check your network and try again.",
+                lastUpdated = 1_700_000_000_000L,
             ),
             onRefresh = {},
             onWriteLetter = {},
@@ -191,7 +268,10 @@ private fun InspirePreview() {
 private fun InspireErrorPreview() {
     CapsulaTheme {
         InspireContent(
-            uiState = InspireUiState.Error("No internet connection. Check your network and try again."),
+            uiState = InspireUiState(
+                isLoading = false,
+                errorMessage = "No internet connection. Check your network and try again.",
+            ),
             onRefresh = {},
             onWriteLetter = {},
             onNavigateToTab = {},

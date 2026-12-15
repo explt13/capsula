@@ -2,6 +2,7 @@ package com.capsula.app.data.local
 
 import androidx.room.Dao
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.Flow
  *   Поэтому изменение на одном экране сразу видно на всех остальных.
  * - suspend-функции выполняются Room в фоновом потоке и не блокируют UI.
  * - Методы с @Transaction меняют капсулу и пишут событие в историю атомарно: либо оба изменения, либо ни одного.
+ * - Нижняя часть (getUnsynced, markSynced, tombstones…) нужна для синхронизации с облаком (SyncRepository).
  */
 @Dao
 abstract class CapsuleDao {
@@ -56,8 +58,8 @@ abstract class CapsuleDao {
     @Query("DELETE FROM capsules WHERE id = :id")
     abstract suspend fun deleteCapsule(id: Long)
 
-    @Query("DELETE FROM capsules WHERE trashed_at IS NOT NULL")
-    abstract suspend fun deleteAllTrashed(): Int
+    @Query("SELECT * FROM capsules WHERE trashed_at IS NOT NULL")
+    abstract suspend fun getTrashed(): List<CapsuleEntity>
 
     // Новая капсула + первое событие истории в одной транзакции. Возвращает id новой капсулы.
     @Transaction
@@ -72,5 +74,64 @@ abstract class CapsuleDao {
     open suspend fun updateWithEvent(capsule: CapsuleEntity, event: CapsuleEventEntity) {
         updateCapsule(capsule)
         insertEvent(event)
+    }
+
+    // ---------- Удаление навсегда (с записью для облака) ----------
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    abstract suspend fun insertDeleted(deleted: DeletedCapsuleEntity)
+
+    // Удаляем строку капсулы (история удалится каскадом) и запоминаем её remote_id,
+    // чтобы SyncRepository удалил копию и в облаке.
+    @Transaction
+    open suspend fun deleteForever(capsule: CapsuleEntity, deletedAt: Long) {
+        deleteCapsule(capsule.id)
+        capsule.remoteId?.let { insertDeleted(DeletedCapsuleEntity(remoteId = it, deletedAt = deletedAt)) }
+    }
+
+    @Transaction
+    open suspend fun deleteAllTrashedForever(deletedAt: Long): Int {
+        val trashed = getTrashed()
+        trashed.forEach { deleteForever(it, deletedAt) }
+        return trashed.size
+    }
+
+    // ---------- Синхронизация ----------
+
+    @Query("SELECT * FROM capsules")
+    abstract suspend fun getAll(): List<CapsuleEntity>
+
+    @Query("SELECT * FROM capsules WHERE remote_id = :remoteId")
+    abstract suspend fun getByRemoteId(remoteId: String): CapsuleEntity?
+
+    @Query("SELECT * FROM capsules WHERE is_synced = 0")
+    abstract suspend fun getUnsynced(): List<CapsuleEntity>
+
+    // Сколько капсул ещё не отправлено в облако (показывается в профиле и перед выходом из аккаунта).
+    @Query("SELECT COUNT(*) FROM capsules WHERE is_synced = 0")
+    abstract fun observeUnsyncedCount(): Flow<Int>
+
+    // Помечаем синхронизированной, только если капсулу не изменили, пока она отправлялась.
+    // Иначе updated_at уже другой, строка не обновится и новое изменение уйдёт в следующий раз.
+    @Query("UPDATE capsules SET is_synced = 1 WHERE id = :id AND updated_at = :updatedAt")
+    abstract suspend fun markSynced(id: Long, updatedAt: Long)
+
+    @Query("SELECT * FROM deleted_capsules")
+    abstract suspend fun getDeleted(): List<DeletedCapsuleEntity>
+
+    @Query("DELETE FROM deleted_capsules WHERE remote_id = :remoteId")
+    abstract suspend fun removeDeleted(remoteId: String)
+
+    @Query("DELETE FROM capsules")
+    abstract suspend fun deleteAllCapsules()
+
+    @Query("DELETE FROM deleted_capsules")
+    abstract suspend fun clearDeleted()
+
+    // Выход из аккаунта: капсулы пользователя хранятся в облаке, с телефона их убираем.
+    @Transaction
+    open suspend fun clearAll() {
+        deleteAllCapsules()
+        clearDeleted()
     }
 }
