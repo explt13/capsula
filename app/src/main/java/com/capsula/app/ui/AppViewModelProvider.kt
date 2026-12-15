@@ -9,6 +9,7 @@ import com.capsula.app.CapsulaApplication
 import com.capsula.app.ui.create.CreateCapsuleViewModel
 import com.capsula.app.ui.detail.CapsuleDetailViewModel
 import com.capsula.app.ui.insights.InsightsViewModel
+import com.capsula.app.ui.inspire.InspireViewModel
 import com.capsula.app.ui.trash.TrashViewModel
 import com.capsula.app.ui.vault.VaultViewModel
 
@@ -48,6 +49,9 @@ object AppViewModelProvider {
                 repository = capsulaApp().container.capsuleRepository,
                 ticker = capsulaApp().container.ticker,
             )
+        }
+        initializer {
+            InspireViewModel(repository = capsulaApp().container.quoteRepository)
         }
     }
 }

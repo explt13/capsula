@@ -16,6 +16,9 @@ Room, coroutines and Flow**.
 **Version 2** adds a Room database (everything survives restarting the app), drafts and editing,
 a capsule lifecycle with rules, a persistent history of every capsule, and a trash with restore.
 
+**Version 3** connects the app to a REST API with Retrofit: the new **Inspire** tab loads quotes
+from the internet to help you start a letter (see [REST API](#rest-api-inspire-tab) below).
+
 ## Additional feature: the capsule lifecycle with history
 
 Every capsule moves through a multi-step workflow. Each step has its own rules, and every transition
@@ -84,13 +87,41 @@ times capsules were postponed.
 7. **Insights.** Counts of drafts / sealed / ready / opened capsules and postponements, the next capsule
    to open with its countdown, a chart of moods at sealing time, how often you felt better, the same or
    worse when opening, the average and longest wait, and recent activity across all capsules.
-8. **Feedback and empty states.** Every action confirms itself with a snackbar ("Reply saved",
+8. **Inspire (REST API).** A third tab with quotes loaded from the internet, shown in a `LazyColumn`.
+   Refresh loads another page, **Write a letter** opens the form.
+9. **Feedback and empty states.** Every action confirms itself with a snackbar ("Reply saved",
    "Now opens on …", "… moved to trash · Undo"); every list has an empty state that says what to do next.
 
 On the very first launch the database is filled with demo capsules once, so every stage can be shown
 right away: a draft, a capsule that is ready, one that opens about 3 minutes after installation, one
 that was postponed, opened and answered, and one sealed for a year. They are ordinary records: edit or
 delete them and they won't come back. To try the full flow quickly, seal a capsule with the **1 minute** preset.
+
+## REST API: Inspire tab
+
+The Inspire tab gets quotes from the free [DummyJSON quotes API](https://dummyjson.com/docs/quotes)
+(no API key needed): `GET https://dummyjson.com/quotes?limit=20&skip=N`, where `skip` is random so
+every refresh shows other quotes.
+
+```
+InspireScreen ---> InspireViewModel ---> QuoteRepository ---> NetworkQuoteRepository ---> QuotesApiService (Retrofit)
+ (Compose)          StateFlow<InspireUiState>   (interface)                                    GET /quotes
+```
+
+* **Data classes.** `QuotesResponse` and `QuoteDto` match the JSON, Gson (`GsonConverterFactory`)
+  parses it. The repository maps `QuoteDto` to the app's own `Quote` model, so the UI does not depend
+  on the server format.
+* **Coroutines.** `QuotesApiService.getQuotes` is a `suspend` function. The ViewModel calls it inside
+  `viewModelScope.launch`, so the request does not block the main thread and is cancelled when the
+  screen is closed. A new refresh cancels the previous request.
+* **Loading, success and error.** `InspireUiState` is `Loading | Success(quotes) | Error(message)`.
+  The screen shows a progress indicator, the list, or an error message with a **Retry** button
+  (no internet → `IOException`, server error → `HttpException`).
+* **Layers.** Retrofit is created once in `AppContainer`. The UI only talks to `InspireViewModel`,
+  the ViewModel only to `QuoteRepository`; nobody calls Retrofit directly from the UI.
+* The app needs the `INTERNET` permission (added to `AndroidManifest.xml`).
+* Unit tests: `NetworkQuoteRepositoryTest` (fake API) and `InspireViewModelTest` (loading → success,
+  error → retry).
 
 ## Architecture (MVVM)
 
@@ -103,6 +134,9 @@ CapsuleDetailScreen  --->   CapsuleDetailViewModel  --->   InsightsCalculator   
 InsightsScreen       --->   InsightsViewModel              TimeFormatter, SealCipher             └ CapsulaDatabase
 TrashScreen          --->   TrashViewModel                 UnlockTime, tickerFlow                    ├ capsules
                                                                                                      └ capsule_events
+InspireScreen        --->   InspireViewModel        ----------------------------------->   QuoteRepository (interface)
+                                                                                             └ NetworkQuoteRepository
+                                                                                                 └ QuotesApiService (Retrofit)
 ```
 
 * **Room.** Two entities: `CapsuleEntity` (table `capsules`) and `CapsuleEventEntity` (table
@@ -131,7 +165,7 @@ TrashScreen          --->   TrashViewModel                 UnlockTime, tickerFlo
 
 ### Navigation
 
-`NavHost` with six destinations: `vault` and `insights` (bottom navigation, tab state saved and
+`NavHost` with seven destinations: `vault`, `insights` and `inspire` (bottom navigation, tab state saved and
 restored), `trash`, `create`, `edit/{capsuleId}` (the same form, filled from the database) and
 `capsule/{capsuleId}`. Route arguments are read by ViewModels from their `SavedStateHandle`.
 After saving a new capsule the form is removed from the back stack (`popUpTo(create) { inclusive = true }`).
@@ -155,9 +189,10 @@ back-stack entry's `SavedStateHandle`, and the Vault (or Insights) shows the **U
 app/src/main/java/com/capsula/app/
 ├── CapsulaApplication.kt, MainActivity.kt
 ├── di/AppContainer.kt
-├── data/model/            Capsule, CapsuleEvent, Mood (domain models)
+├── data/model/            Capsule, CapsuleEvent, Mood, Quote (domain models)
 ├── data/local/            CapsulaDatabase, CapsuleEntity, CapsuleEventEntity, CapsuleDao, Converters, Mappers, SampleCapsules
-├── data/repository/       CapsuleRepository, OfflineCapsuleRepository
+├── data/remote/           QuotesApiService (Retrofit), QuotesResponse, QuoteDto
+├── data/repository/       CapsuleRepository, OfflineCapsuleRepository, QuoteRepository (+ NetworkQuoteRepository)
 ├── domain/                CapsuleRules, CapsuleValidator, InsightsCalculator, TimeFormatter, SealCipher, UnlockTime, TimeProvider
 └── ui/
     ├── CapsulaApp.kt      NavHost
@@ -165,8 +200,8 @@ app/src/main/java/com/capsula/app/
     ├── navigation/        routes, bottom-bar destinations, trash result passed back
     ├── theme/             colors, typography, Material 3 theme
     ├── components/        CapsuleTimeline, WaxSealButton, CountdownRing, DecodingText, MoodSelector, TrashUndoEffect…
-    ├── vault/  create/  detail/  insights/  trash/   screen + ViewModel + UiState for each feature
-app/src/test/              unit tests: lifecycle rules, validation, statistics, and the repository with a fake DAO
+    ├── vault/  create/  detail/  insights/  trash/  inspire/   screen + ViewModel + UiState for each feature
+app/src/test/              unit tests: lifecycle rules, validation, statistics, the repository with a fake DAO, quotes API layer
 ```
 
 ## Running the project
@@ -188,4 +223,4 @@ To check persistence: create or change a capsule, swipe the app away from recent
 ## Tech stack
 
 Kotlin 2.0 · Jetpack Compose (BOM 2024.12) · Material 3 · Navigation Compose 2.8 ·
-Lifecycle ViewModel / runtime-compose 2.8 · Room 2.6 (KSP) · Kotlin coroutines and Flow · JUnit 4.
+Lifecycle ViewModel / runtime-compose 2.8 · Room 2.6 (KSP) · Retrofit 2.11 + Gson · Kotlin coroutines and Flow · JUnit 4.

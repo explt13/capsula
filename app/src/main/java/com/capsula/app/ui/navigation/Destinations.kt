@@ -1,6 +1,7 @@
 package com.capsula.app.ui.navigation
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -9,6 +10,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 sealed class Destination(val route: String) {
     data object Vault : Destination("vault")
     data object Insights : Destination("insights")
+
+    // Цитаты из REST API (часть 4).
+    data object Inspire : Destination("inspire")
     data object Trash : Destination("trash")
 
     // Форма нового письма.
@@ -29,8 +33,9 @@ sealed class Destination(val route: String) {
     }
 }
 
-// Определяет верхнеуровневые пункты назначения в приложении Capsula, включая Vault и Insights, с их маршрутами, метками и значками.
+// Определяет верхнеуровневые пункты назначения в приложении Capsula (Vault, Insights, Inspire) с их маршрутами, метками и значками.
 enum class TopLevelDestination(val route: String, val label: String, val icon: ImageVector) {
     VAULT(Destination.Vault.route, "Vault", Icons.Filled.Lock),
     INSIGHTS(Destination.Insights.route, "Insights", Icons.Filled.Star),
+    INSPIRE(Destination.Inspire.route, "Inspire", Icons.Filled.Favorite),
 }

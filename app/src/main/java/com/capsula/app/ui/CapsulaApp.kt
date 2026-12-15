@@ -11,13 +11,14 @@ import androidx.navigation.navArgument
 import com.capsula.app.ui.create.CreateCapsuleScreen
 import com.capsula.app.ui.detail.CapsuleDetailScreen
 import com.capsula.app.ui.insights.InsightsScreen
+import com.capsula.app.ui.inspire.InspireScreen
 import com.capsula.app.ui.navigation.Destination
 import com.capsula.app.ui.navigation.TopLevelDestination
 import com.capsula.app.ui.navigation.TrashResult
 import com.capsula.app.ui.trash.TrashScreen
 import com.capsula.app.ui.vault.VaultScreen
 
-// Основной Composable для приложения Capsula. Определяет навигацию между экранами Vault, Insights,
+// Основной Composable для приложения Capsula. Определяет навигацию между экранами Vault, Insights, Inspire,
 // корзиной, формой письма (создание и редактирование черновика) и деталями капсулы.
 @Composable
 fun CapsulaApp(navController: NavHostController = rememberNavController()) {
@@ -42,6 +43,13 @@ fun CapsulaApp(navController: NavHostController = rememberNavController()) {
                 onNavigateToTab = navController::navigateToTab,
                 trashedCapsule = TrashResult.collect(entry.savedStateHandle),
                 onTrashedCapsuleShown = { TrashResult.clear(entry.savedStateHandle) },
+            )
+        }
+
+        composable(Destination.Inspire.route) {
+            InspireScreen(
+                onWriteLetter = { navController.navigate(Destination.Create.route) },
+                onNavigateToTab = navController::navigateToTab,
             )
         }
 
